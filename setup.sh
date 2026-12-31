@@ -138,7 +138,7 @@ check_closed() {
 }
 
 setup() {
-    local plan=() file='' repo='' repo_path='' answer='' flags error keep=''
+    local plan=() file='' repo='' repo_path='' answer='' flags result keep='' app=() common
 
     [ "${XDG_SESSION_TYPE:-}" != x11 ] || die "rustytsc needs Wayland. On X11, stay with FreeRDP."
     command -v winapps > /dev/null || [ -x "$HOME/.local/bin/winapps" ] ||
@@ -146,11 +146,16 @@ setup() {
 
     [ -n "${XDG_RUNTIME_DIR:-}" ] || die "XDG_RUNTIME_DIR isn't set: run this in your desktop session"
 
-    # The translator says itself which options it takes: run with "true" as its rustytsc.
-    for flags in RDP_FLAGS RDP_FLAGS_NON_WINDOWS RDP_FLAGS_WINDOWS; do
-        # shellcheck disable=SC2046 # WinApps splits them into words too.
-        error=$(RUSTYTSC=true "$here/freerdp-rustytsc" /v:check $(value "$flags" "$conf") 2>&1 > /dev/null) ||
-            die "$flags in winapps.conf: ${error#freerdp-rustytsc: }"
+    # Check the two combinations WinApps actually launches. With "true" the
+    # translator reports any higher minimum version before we install a client.
+    common=$(value RDP_FLAGS "$conf")
+    for flags in RDP_FLAGS_NON_WINDOWS RDP_FLAGS_WINDOWS; do
+        app=()
+        [[ $flags == RDP_FLAGS_WINDOWS ]] || app=(/app:program:check)
+        # shellcheck disable=SC2046,SC2086 # WinApps splits them into words too.
+        result=$(RUSTYTSC=true "$here/freerdp-rustytsc" /v:check $common $(value "$flags" "$conf") "${app[@]}" 2>&1) ||
+            die "RDP_FLAGS or $flags in winapps.conf: ${result#freerdp-rustytsc: }"
+        [[ $result != 1.12.0 ]] || needed=$result
     done
 
     if ! rustytsc_ok; then

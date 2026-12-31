@@ -28,6 +28,31 @@ lines=(
     'redirectprinters:i:0' 'redirectsmartcards:i:0' 'redirectcomports:i:0' 'redirectwebauthn:i:0'
 )
 clipboard=1 sound=2 microphone=0 mode=1 scale=0
+layout=0 local_text=0 restore=0 plain=0
+
+# FreeRDP accepts hexadecimal IDs. The .rdp reader wants a decimal signed
+# 32-bit integer. Check the syntax and length before doing Bash arithmetic.
+keyboard() {
+    local part id
+    local -a parts
+    [[ $1 != *, ]] || die "empty /kbd option"
+    IFS=, read -ra parts <<< "$1"
+    for part in "${parts[@]}"; do
+        if [[ $part == unicode ]]; then
+            local_text=1
+            continue
+        fi
+        id=${part#layout:}
+        if [[ $id =~ ^0[xX]([0-9a-fA-F]{1,8})$ ]]; then
+            layout=$((16#${BASH_REMATCH[1]}))
+        elif [[ $id =~ ^[0-9]{1,10}$ ]]; then
+            layout=$((10#$id))
+        else
+            die "use /kbd:layout:<decimal or 0x hexadecimal ID> or /kbd:unicode"
+        fi
+        (( layout <= 2147483647 )) || die "keyboard layout ID out of range"
+    done
+}
 
 for a; do
     [[ $a == *[[:cntrl:]]* ]] && die "control character in an option"
@@ -48,6 +73,13 @@ for a; do
         /drive:*,/*) f=${a#/drive:}; drives[${f%%,*}]=${f#*,} ;;
         +home-drive | /home-drive) home=1 ;;
         /scale-desktop:*) scale=${a#*:} ;;
+        /kbd:?*) keyboard "${a#/kbd:}" ;;
+        --local-text) local_text=1 ;;
+        --plain-windows) plain=1 ;;
+        --remoteapp-restore=repeat) restore=0 ;;
+        --remoteapp-restore=programs) restore=1 ;;
+        --remoteapp-restore=never) restore=2 ;;
+        --remoteapp-restore=*) die "use --remoteapp-restore=repeat, programs or never" ;;
         /cert:fingerprint:sha256:*) args+=("--cert-fingerprint=${a#/cert:fingerprint:}") ;;
         # rustytsc asks about a certificate it doesn't know, once, whatever is said here.
         /cert:tofu | /cert:ignore) ;;
@@ -66,6 +98,27 @@ for a; do
 done
 [ -n "$server" ] || die "no computer (/v:) given"
 command -v "$RUSTYTSC" > /dev/null || die "rustytsc isn't installed"
+
+# Session sharing compares the actual settings, including their spelling.
+# Leave defaults absent, even when requested explicitly.
+if [[ -z $program ]]; then
+    plain=0 restore=0
+fi
+if (( layout || local_text || plain || restore )); then
+    # setup.sh validates flags before installing a client.
+    if [[ $RUSTYTSC == true ]]; then
+        echo 1.12.0
+    else
+        version=$("$RUSTYTSC" --version 2>/dev/null) || die "can't check rustytsc version (need 1.12.0 or later)"
+        [[ $version =~ ^(rustytsc[[:space:]]+)?([0-9]+\.[0-9]+\.[0-9]+) ]] &&
+            [[ $(printf '%s\n' 1.12.0 "${BASH_REMATCH[2]}" | sort -V | head -n 1) == 1.12.0 ]] ||
+            die "these keyboard or RemoteApp options need rustytsc 1.12.0 or later"
+    fi
+    (( layout )) && lines+=("rustytsc keyboard layout:i:$layout")
+    (( local_text )) && lines+=("rustytsc local text:i:1")
+    (( restore )) && lines+=("rustytsc remoteapp restore:i:$restore")
+    (( plain )) && args+=(--plain-windows)
+fi
 
 [ -n "$program" ] && { args+=("--app=$program"); [ -d "$media" ] && drives[media]=${drives[media]:-$media}; }
 # rustytsc shares no folder under a name that is itself a file's or folder's where it runs, and

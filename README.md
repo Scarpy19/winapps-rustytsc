@@ -37,10 +37,57 @@ Run it again after a `git pull`, or after WinApps' `setup.sh`, which writes the 
 
 `./setup.sh --undo` goes back to FreeRDP. For that, your `winapps.conf` from before is kept next to it as `winapps.conf.before-rustytsc`, readable only by you, with the password if it had one. If it had none, set `RDP_PASS` again yourself.
 
+## Keyboard and RemoteApp (rustytsc 1.12.0 or later)
+
+Append the options you want to the existing lines in `~/.config/winapps/winapps.conf`.
+For example, for a Spanish keyboard on both the desktop and individual programs,
+and unmarked windows for programs only:
+
+```bash
+RDP_FLAGS="/cert:tofu /sound +home-drive /kbd:layout:1034 /kbd:unicode"
+RDP_FLAGS_NON_WINDOWS="--plain-windows"
+```
+
+- `/kbd:layout:1034` requests a Windows layout. `/kbd:1034` and `/kbd:layout:0x040a`
+  are equivalent. Use a decimal ID or prefix hexadecimal with `0x`. The default
+  (`0`) keeps the remote account's layout.
+- `/kbd:unicode` (also `--local-text`) uses rustytsc's local text mode. It sends
+  printable characters as Unicode, composing dead keys and Compose sequences locally.
+  Shortcuts, navigation and space still use key positions. By default Windows
+  interprets the keys. You can combine both options as `/kbd:layout:1034,unicode`.
+- `--plain-windows` hides the blue outline and the account and computer label.
+  By default these help distinguish remote windows, including password prompts,
+  from local ones. This option leaves the full desktop's title alone.
+- `--remoteapp-restore=repeat` (default) repeats the original launches, **including
+  files and commands**, if a reconnect starts a new session. `programs` reopens
+  each confirmed executable once without arguments, skipping aliases and unidentified
+  programs. `never` starts only newly requested programs. Rejoining an existing
+  session leaves its programs alone.
+
+The last two options apply only to RemoteApp. Use `RDP_FLAGS_WINDOWS` for desktop-only
+keyboard settings. Without new settings the minimum remains 1.10.0. If a requested
+setting needs 1.12.0, `setup.sh` checks for it and the translator stops with a
+message if the client is too old or its version cannot be determined.
+Remove translator-specific options before switching back to FreeRDP.
+
 ## Good to know
 
 - An option in `RDP_FLAGS` that the script doesn't know stops the launch, and a notification names it.
-- Programs share one Windows session, so opening Excel doesn't disconnect Word.
+- Programs with matching connection settings can share one Windows session. Keep
+  keyboard, window and restore options consistent across programs. Close them before
+  changing settings; rustytsc can warn about a different session.
+- rustytsc 1.12+ handles AltGr+Tab in RemoteApp and waits up to 20 seconds for
+  an empty RemoteApp session to end when opening the desktop. With windows still
+  open, Windows may ask whether to allow the desktop connection.
+- WinApps checks the RDP host and port directly before launching the client.
+  The translator uses an RDP file and leaves session management to rustytsc.
+  It doesn't configure SSH tunnels, VNC or SPICE.
 - Used with Office on GNOME, with WinApps' Docker backend. Not tested: Podman, libvirt, and running WinApps' own `setup.sh` with rustytsc.
+
+## Tests
+
+Run `bash tests/translator.sh` with Bash and GNU coreutils. To check the generated
+connections with a real rustytsc 1.12+ installation too, run
+`SESSION_CHECK=rustytsc-session bash tests/translator.sh`. Both runs are offline.
 
 Written with the help of Claude Code. MIT license.
