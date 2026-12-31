@@ -1,6 +1,6 @@
 #!/bin/bash
 # Sets an installed WinApps up to use rustytsc: rustytsc itself, the translator, the icons and
-# winapps.conf. It shows what it will change and asks once. Running it again is harmless.
+# winapps.conf. It shows what it will change and asks before it does. Running it again is harmless.
 #
 #   ./setup.sh          for rustytsc
 #   ./setup.sh --undo   back to FreeRDP (rustytsc stays installed)
@@ -11,6 +11,7 @@ conf=$HOME/.config/winapps/winapps.conf
 backup=$conf.before-rustytsc
 translator=$HOME/.local/bin/freerdp-rustytsc
 releases=https://github.com/HLalumiere/rustytsc/releases
+repositories=https://hlalumiere.github.io/rustytsc
 needed=1.10.0
 # As it is written in winapps.conf, which is a shell script: $HOME stays as it is.
 # shellcheck disable=SC2016
@@ -82,6 +83,41 @@ find_package() {
     [[ $file =~ ^rustytsc[A-Za-z0-9._+-]*$ ]] || die "the latest release has no package for this system: see $releases"
 }
 
+# Sets repo to rustytsc's package repository for the package in file, and repo_path to where the
+# system keeps it.
+find_repository() {
+    repo_path=/etc/apt/sources.list.d/rustytsc.sources
+    case $file in
+        *+ubuntu24.04_*) repo=$repositories/apt/noble.sources ;;
+        *+ubuntu26.04_*) repo=$repositories/apt/resolute.sources ;;
+        *+debian13_*) repo=$repositories/apt/trixie.sources ;;
+        *.rpm) repo=$repositories/rpm/rustytsc.repo repo_path=/etc/yum.repos.d/rustytsc.repo ;;
+    esac
+}
+
+# From the repository: the system's updates then bring rustytsc's too.
+install_from_repository() {
+    # One that is there already may be the user's own version of it.
+    if [ ! -e "$repo_path" ]; then
+        curl -fsSL -o "$tmp/repository" "$repo" || die "can't reach $repo"
+        sudo install -m 644 "$tmp/repository" "$repo_path"
+    fi
+    case $repo_path in
+        *.sources)
+            # (Another repository's trouble is no reason to stop.)
+            sudo apt-get update || echo "Not every package list could be updated: going on."
+            sudo apt-get install -y rustytsc || die "rustytsc couldn't be installed from $repo_path"
+            ;;
+        *.repo) sudo dnf install -y --refresh rustytsc || die "rustytsc couldn't be installed from $repo_path" ;;
+    esac
+    check_installed
+}
+
+check_installed() {
+    hash -r
+    rustytsc_ok || die "rustytsc was installed, but 'rustytsc --version' doesn't say $needed or later"
+}
+
 install_rustytsc() {
     echo "Downloading $file"
     curl -fL --progress-bar -o "$tmp/$file" "$releases/latest/download/$file" || die "the download failed"
@@ -93,8 +129,7 @@ install_rustytsc() {
         *.rpm) sudo dnf install -y "$tmp/$file" ;;
     esac
     chmod 700 "$tmp"
-    hash -r
-    rustytsc_ok || die "rustytsc was installed, but 'rustytsc --version' doesn't say $needed or later"
+    check_installed
 }
 
 check_closed() {
@@ -103,7 +138,7 @@ check_closed() {
 }
 
 setup() {
-    local plan=() file='' flags error keep=''
+    local plan=() file='' repo='' repo_path='' answer='' flags error keep=''
 
     [ "${XDG_SESSION_TYPE:-}" != x11 ] || die "rustytsc needs Wayland. On X11, stay with FreeRDP."
     command -v winapps > /dev/null || [ -x "$HOME/.local/bin/winapps" ] ||
@@ -120,7 +155,19 @@ setup() {
 
     if ! rustytsc_ok; then
         find_package
-        plan+=("install $file from rustytsc's latest release (asks for your password, for sudo)")
+        find_repository
+        if [ ! -e "$repo_path" ]; then
+            echo "rustytsc isn't installed, or is older than $needed. It has a package repository: with that"
+            echo "added, new versions come with your system's updates. Without it, only this version is installed."
+            read -r -p "Add the repository? [y/N] " answer || true
+            [[ $answer == [yY]* ]] || repo=''
+        fi
+        if [ -n "$repo" ]; then
+            [ -e "$repo_path" ] || plan+=("add rustytsc's package repository: $repo, as $repo_path")
+            plan+=("install rustytsc from its package repository (asks for your password, for sudo)")
+        else
+            plan+=("install $file from rustytsc's latest release (asks for your password, for sudo)")
+        fi
     fi
     { [ ! -L "$translator" ] && [ -x "$translator" ] && cmp -s "$here/freerdp-rustytsc" "$translator"; } ||
         plan+=("put the translator in $translator")
@@ -137,7 +184,7 @@ setup() {
     confirm
 
     # winapps.conf comes last: if something fails before, WinApps works as it did.
-    [ -z "$file" ] || install_rustytsc
+    if [ -n "$repo" ]; then install_from_repository; elif [ -n "$file" ]; then install_rustytsc; fi
     mkdir -p "${translator%/*}"
     # An old link would otherwise be followed.
     rm -f "$translator"

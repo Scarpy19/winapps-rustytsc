@@ -22,9 +22,11 @@ cd winapps-rustytsc
 ./setup.sh
 ```
 
-It shows what it will change and asks once. It:
+It shows what it will change and asks before it does. It:
 
-- installs rustytsc from its latest release, if it is missing or too old, and checks the download's SHA-256;
+- installs rustytsc, if it is missing or too old. It asks which way:
+  - from rustytsc's [package repository](https://hlalumiere.github.io/rustytsc/), which it adds to your system, so that new versions come with your other updates;
+  - or, if you say no, only the package from the latest release, whose SHA-256 it checks. Later versions are then yours to install;
 - puts the translator in `~/.local/bin`;
 - sets `FREERDP_COMMAND` and empties `RDP_PASS` in `~/.config/winapps/winapps.conf`;
 - gives the programs their own icons in the dock: in each launcher, the `StartupWMClass` line it had becomes a comment, and rustytsc's goes below it. It uses `sudo` for the launchers in `/usr/share/applications`, which every user of the computer shares, and adds or removes none.
